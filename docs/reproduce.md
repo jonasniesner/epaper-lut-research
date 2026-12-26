@@ -10,6 +10,10 @@ cd tools && python -m unittest discover -s ../tests     # should print OK
 
 Command bytes below are what worked on our example panels. Check them against your own driver.
 
+The recipe CLI checks a table before it saves it, at nominal and at measured rails ([safety.md](safety.md) rule 3). Add
+`--vsh` and `--vsl` if you have measured yours, otherwise it takes ours. Use `--live-set` to compare your set with a fresh
+read. If a check fails, it writes no file and leaves an older one in place. Stop then.
+
 ## A. Byte-true stock replica in custom mode (tests your upload path)
 
 If this does not match a stock refresh, nothing else will.
@@ -20,8 +24,9 @@ If this does not match a stock refresh, nothing else will.
 3. Read back the live table. On our 7.3in a register read of `0xA1` returned the table the chip had loaded at RST
    (800 B). On our 7.09in, the register read-back (command + 8) and a `0x93` read of the stored sets worked; a stored
    set is `read[799*s : 799*s + 800]`. Save it as `SET.bin`. Do not publish it.
-4. `python -m epdlut.recipe replica SET.bin replica.bin --pwr-prefix "3F 00"` (7.09in: `"0F 00"`).
-   It prints the PWR bytes (data bytes 2-5 = the set's header rail codes) and the lint result.
+4. `python -m epdlut.recipe replica SET.bin replica.bin --pwr-prefix "3F 00"` (7.09in use `--panel 7.09` in place of the prefix option).
+   It prints the PWR bytes (data bytes 2-5 = the set's header rail codes) and the lint result. On our 7.09in all ten stock
+   sets fail the check (VCOM swing bits, or 1.09 S-frames), so it writes no file. The replica would be your `SET.bin` itself.
 5. Refresh with it:
    RST, your normal init, PWR = the printed bytes, VDCS `0x0F` (7.3in), PSR select bit set (`5F E9` / `DF E9`),
    write `0x20` with the 800 B (both chips on the 7.09in), image data, PON, DRF, wait for BUSY, **POF `02 00`**.
@@ -45,7 +50,7 @@ If this does not match a stock refresh, nothing else will.
 
 ## C. Sub-second partials from the published tables
 
-No stock-derived data needed.
+No stock-derived data needed. The temperature and rail checks still apply.
 
 1. 7.3in home/mark: `luts/s6/s73_homemark_H16M10.bin`, PWR `3F 00 1E 18 23 3E`, PLL `02`, CDI `3F` (border = slot 1).
    Code 1 = HOME (pale yellow), code 5 = MARK (navy); write code 4 to pixels that must not change (its slot is empty).
@@ -55,7 +60,8 @@ No stock-derived data needed.
    contrast 21-27 dE00.
 3. 2.9in BWRY windowed partial: `luts/bwry/bwry29_BW2_kick3_w10.bin`. Per update: window `0x83`, image, CDI, LUT
    (select bit set; header values from `luts/manifest.json` `write_with`), PON, DRF, POF. Check
-   `python -m epdlut.lint luts/bwry/bwry29_BW2_kick3_w10.bin --pair`. Expected: DRF 1.24 s; K 1.6 / W 2.4 dE00 vs stock.
+   `python -m epdlut.lint luts/bwry/bwry29_BW2_kick3_w10.bin --pair`. Expected: DRF 1.12-1.24 s; K 3.1 / W 2.9 dE00 vs
+   stock after 100 updates. The K 1.6 / W 2.4 in our tables come from a run that left the rails on.
    Black outside the window fades if you cut the supply every update; stock refresh at least every ~20 updates.
 
 ## Measuring

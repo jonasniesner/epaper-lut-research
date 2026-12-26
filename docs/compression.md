@@ -31,8 +31,8 @@ Tables derived from a stock set, with that set as a deflate preset dictionary:
 
 ## Takeaways
 
-- Byte RLE and PackBits do not help: bytes repeat in 11-byte row patterns, not in runs.
-- LZ-family codecs work. Raw deflate is the smallest of the simple options.
+- RLE and PackBits shrink the published samples less than raw deflate. RLE expands some private stock sets.
+- LZ-family codecs work. Raw deflate works well. On the nine BWRY examples raw LZMA2 was slightly smaller at 81 B median.
 - A stock-set dictionary shrinks derived tables 2-4x more. Options for firmware:
   1. store deflate or LZSS blobs;
   2. store a delta against the stock set read back from the chip (needs a readable bus);

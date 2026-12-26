@@ -24,7 +24,7 @@ One line per mode. Panels: 7.3in (S6 class, one unit "unit A"), 7.09in (S6 class
 | 16 | Multi-pass for more colours | S6 7.09 / BWRY | [prov] (S6) | 7.09 20.1 + 4.9 s | 31-37 distinct states | R-0037, R-0213, R-0214, R-0216 |
 | 17 | BWRY 16-colour mode (3 passes) | BWRY 2.9/3.5/1.54/4.2/7.5 | verified on glass | 2.9: 20.6 + 1.8 + 1.8 s | 16 states, min pair 5.7-7.2 dE00 (spectro) | R-0099, R-0100 |
 | 18 | S6 single-pass, 8 codes, custom palette | S6 7.3 | verified [1 ex] | about 22 s | 35 states (22 chromatic) | R-0007, R-0012 |
-| 19 | BWRY windowed partial | BWRY 2.9 (dead on 2.66) | verified | 0.13-0.26 s DRF | best: K 1.6 / W 2.4 | R-0045, R-0198, R-0237, R-0238 |
+| 19 | BWRY windowed partial | BWRY 2.9 (dead on 2.66) | verified | P1 0.13-0.26 s, BW2 1.12-1.24 s | BW2: K 1.6 / W 2.4 with the rails left on, K 3.1 / W 2.9 with POF every update | R-0045, R-0198, R-0237, R-0238 |
 | 20 | BWRY full-frame BW-only | BWRY 2.9 | failed | 10-18 s | K 3.6-11 short | R-0219, R-0237 |
 | 21 | Truncation by RST | S6 | superseded | - | non-uniform scan front | R-0022 |
 | 22 | Forced temperature to pick a set | S6 7.3, x4, 2.9 | failed (7.09: one command pins a set) | - | - | R-0014, R-0053, R-0046 |

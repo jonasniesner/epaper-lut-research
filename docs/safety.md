@@ -4,12 +4,17 @@ Custom waveforms can damage panels. DC imbalance gives stuck or ghost pixels and
 recover. Using these tables voids any warranty. These are the rules we followed; they lower the risk but do not
 remove it.
 
+A PASS in one of our text dumps covers only the checks recorded there. It does not clear a table for your panel.
+
 1. **Never program OTP/MTP.** Never send the controller's OTP/MTP program or erase commands. Reads only, and only those
    you have checked on your own chip. Everything in this repo uses volatile registers.
 2. **Stay inside the stock envelope.** Rails (PWR) and VCOM (VDCS) only at values your panel's own stock sets use.
    Decode your own sets to find that range ([format-s6.md](format-s6.md) 8, [format-bwry.md](format-bwry.md) 3, 9).
 3. **Charge gate before every upload.** `python -m epdlut.lint TABLE --pwr ...` must pass:
-   S6 |q| <= 1 S-frame per used and border slot (both nominal and measured rails if you have them);
+   S6 |q| <= 1 S-frame per used and border slot at nominal +-15 V. If you have measured your rails (`--vsh`, `--vsl`), also
+   compare with the stock set the table was built from (`--stock`). The limit is then the worst slot of that set, at least 1.
+   A fixed limit of 1 does not work there: our ten 7.09in stock sets reach 7 to 21 S-frames at +14.82 / -14.69 V, and an
+   error of 0.5 % in one rail already moves these sums by about 1 to 3;
    BWRY |DC| <= 15 V x frames per code under both DC models (or pair balance for differential partials).
    Book weak levels with the PWR values you actually write, never with header values.
 4. **Hang guards.** S6: no run of 8 zero bytes, no all-zero header. BWRY: every block ends (an M = 0 row or all 8 rows

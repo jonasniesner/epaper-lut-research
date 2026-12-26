@@ -42,6 +42,9 @@ log (not repeated, or a known confound). No flag on a measurement means BUSY tim
 
 ## S6 fast full
 
+F3c (R-0201) and G13 (R-0204) stay within 1 S-frame at nominal +-15 V. At our measured rails they reach 6.7 and 6.1, the
+stock set they are built from 7.8 ([safety.md](safety.md) rule 3).
+
 | R-id | Result | Flags |
 |---|---|---|
 | R-0199 | 7.3in: shake trim to 16.2 s passes the ghost chart; PLL 08 rate codes 5-7 fail; home/mark stable 100 updates | [1 ex] [cam] |
@@ -73,7 +76,7 @@ log (not repeated, or a known confound). No flag on a measurement means BUSY tim
 | R-0239 | 7.3in N1 transition matrix + N2 host-aware partial | [1 ex] [cam] |
 | R-0240 | 7.09in G7_N8_mixB 11.5 s works in both bands | [1 ex] [cam] |
 | R-0241 | 7.3in G needs its internal dwell; matched G 12.0 s from W | [1 ex] [cam] |
-| R-0242 | 7.09in G7_N8_mixB 100 updates, no drift | [1 ex] [cam] |
+| R-0242 | 7.09in G7_N8_mixB 100 warm-band updates, flat-relative median 0.69, anchored median 1.835 [see recheck](offline-review.md) | [1 ex] [cam] |
 
 ## JD-BWRY
 
@@ -81,6 +84,7 @@ log (not repeated, or a known confound). No flag on a measurement means BUSY tim
 |---|---|---|
 | R-0198 | 2.9in fast full and windowed partial run; BW partial cannot write white over colour | [cam] |
 | R-0200 | 2.9in white kicks, per-target times, resync cadence | [cam] |
+| R-0203 | 2.9in rested white re-score, 13 s WF worst 6.2 and median 3.0 | [cam] |
 | R-0202 | 2.9in rest rule; rested white frontier | [cam] |
 | R-0217 | 2.9in lab board black fade tied to the controller power cycle | [cam] [prov] |
 | R-0219 | 2.9in BW-only re-score: no full table passes on K/W cells | [cam] |
@@ -96,5 +100,5 @@ log (not repeated, or a known confound). No flag on a measurement means BUSY tim
 | R-0213 / R-0214 / R-0216 | 7.09in two-pass at split rails: gate fixed, state count unchanged | [1 ex] [cam] |
 | R-0050 | BWRY 16-colour: no real green | [spectro] |
 | R-0099 / R-0100 | BWRY 16-colour palettes on 7.5in / 4.2in: min pair 5.7 / 7.2 dE00 | [1 ex] [spectro] |
-| R-0058 | SSD2677 3.97in: stock only, abandoned | [1 ex] |
+| R-0058 | SSD2677 3.97in: stock only, abandoned. Not the 2.66in booster (mode 3), which has no R-id | [1 ex] |
 | R-0022 | 7.3in two-pass by RST truncation | superseded |
