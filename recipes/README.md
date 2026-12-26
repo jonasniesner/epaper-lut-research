@@ -4,6 +4,11 @@ Some of our best tables are edits of a stock waveform set. We do not publish tho
 each JSON here describes the edit, and `tools/epdlut/recipe.py` applies it to **your own read-back** of your own
 panel's set (see [docs/reproduce.md](../docs/reproduce.md)).
 
+The CLI checks every table before it saves it. The charge limit is 1 S-frame at nominal +-15 V. At measured rails the
+limit is the worst slot of your stock set, at least 1: built from our set 4, F3c reaches 6.7 and G13 6.1 S-frames there,
+the set itself 7.8. Use `--live-set` for a fresh read-back comparison and `--vsh` plus `--vsl` for your own rails.
+A nonzero exit leaves old files unchanged. See the [offline review](../docs/offline-review.md).
+
 | Recipe | Lab name | Panel | Refresh | Lab result |
 |---|---|---|---|---|
 | replica_s6 | C0 / set replicas | 7.3in, 7.09in | = stock | within 0.4 dE00 of stock |
@@ -21,4 +26,4 @@ panel's set (see [docs/reproduce.md](../docs/reproduce.md)).
   split-rail variant; G13 and G7_N8_mixB differ in padding or prefix. Frame counts and drive structure follow the edits.
 - Always lint the output and build from the set that matches the live temperature band.
 - The 7.3in recipes assume the slot order of our 7.3in (K 0, W 1, Y 2, R 3, B 5, G 6). Check yours.
-- `tests/` runs every recipe on synthetic sets (built from scratch with the same row structure, no stock data).
+- `tests/` exercises builders and gate failures on synthetic sets (built from scratch with the same row structure, no stock data).

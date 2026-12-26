@@ -11,6 +11,11 @@ check, build and time them, and our results on partial and fast updates.
 - **JD-BWRY class**: black/white/yellow/red JD7966x-class controllers that take a 535 B table (examples: 2.9in, plus
   2.66in, 3.5in, 1.54in, 4.2in, 7.5in).
 
+## December offline review
+
+See the [offline planner, replay results and hardware test plan](docs/offline-review.md).
+A charge-only PASS does not verify a panel's stock envelope.
+
 ## What it looks like
 
 Real panels, filmed on our test rig (stills from the demo video; Spectra 6 lighting is flat-field corrected).
@@ -22,7 +27,7 @@ Real panels, filmed on our test rig (stills from the demo video; Spectra 6 light
 | | |
 |---|---|
 | ![2.9in BWRY: new time in 0.13 s, the red and yellow surroundings stay](docs/gif/bwry_clock_013s.gif) | ![2.9in BWRY price tag: time, price and stock flag change in 1.1 s](docs/gif/bwry_pricetag_11s.gif) |
-| BWRY 2.9in: new time in 0.13 s | BWRY 2.9in: price tag update in 1.1 s |
+| BWRY 2.9in demo cycle: new time in 0.13 s | BWRY 2.9in demo cycle: price tag update in 1.1 s |
 | ![7.3in Spectra 6: each blue progress tick in 1.0 s](docs/gif/s73_blue_tick_1s.gif) | ![7.3in Spectra 6 habit tracker: one day marked in 0.93 s](docs/gif/s73_habit_093s.gif) |
 | Spectra 6 7.3in: blue tick in 1.0 s | Spectra 6 7.3in: day marked in 0.93 s |
 | ![7.3in Spectra 6 dashboard: only the changed regions redraw, in colour](docs/gif/s73_dashboard_partial.gif) | |
@@ -88,6 +93,7 @@ Outside these windows nothing is tested.
 ```
 cd tools
 python -m unittest discover -s ../tests
+python -m epdlut.planner ../tests/dashboard.json
 python -m epdlut.lint ../luts/s6/s73_homemark_H16M10.bin --pwr "3F 00 1E 18 23 3E" --codes 1,5
 python -m epdlut.timing ../luts/s6/s709_homemark_P1b.bin --panel 7.09 --pll 04
 python -m epdlut.lint ../luts/bwry/bwry29_BW2_kick3_w10.bin --pair

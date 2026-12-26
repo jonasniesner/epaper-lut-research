@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Jonas Niesner
 # SPDX-License-Identifier: MIT
+# Based on E-paper LUT research by Jonas Niesner (https://github.com/jonasniesner/epaper-lut-research), MIT code.
 """Recipe builder: apply our documented edits to YOUR OWN read-back of your panel's stock waveform set.
 
 We do not publish stock waveform images or tables derived from them. Read the set your panel uses at its current
@@ -12,15 +13,24 @@ compare with the expected numbers in recipes/*.json.
     python -m epdlut.recipe fast73   SET.bin OUT.bin --row0-drop 5          (F1d; 4 = F1e)
     python -m epdlut.recipe flash73  SET.bin OUT.bin [--shake 2] [--keep-w-gap]   (S3 = defaults, L1b = --shake 2 --keep-w-gap)
     python -m epdlut.recipe track73  SET.bin OUT.bin --colour B --scale 0.5     (N1/N2 track library entry)
+    python -m epdlut.recipe track73  SET.bin OUT.bin --colour G --scale 0.75 --green GQ_0750
     python -m epdlut.recipe fast709  SET4.bin OUT.bin --variant G13             (or F3c)
     python -m epdlut.recipe mix709   SET4.bin SET5.bin OUT.bin                  (G7_N8_mixB)
-Each prints the PWR bytes to write with the table, the frame count and the lint result.
+Add --live-set PATH to compare with a fresh 800-byte read-back. The offline tool cannot check temperature.
+Add --vsh V --vsl V for your measured strong rail pair. Otherwise we check against our lab reference.
+The charge limit is 1 S-frame at nominal +-15 V. At measured rails it is the worst slot of your stock set, if that is higher.
+A failed gate leaves any previous output untouched. Always check the exit code.
 """
 from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
+import math
+import os
+from pathlib import Path
 import sys
+import tempfile
 
 from . import charge, lint, s6
 from .s6 import Phase, Row, pack, pad_rows, rows_frames
@@ -31,12 +41,19 @@ from .s6 import Phase, Row, pack, pad_rows, rows_frames
 def read_set(path: str, index: int | None = None) -> bytes:
     """800 B set image. index: for a multi-set store laid out as consecutive 800 B images that overlap by one
     byte (what we saw on the 7.09in 0x93 read), take bytes [799*index : 799*index + 800]."""
-    d = open(path, "rb").read()
+    d = Path(path).read_bytes()
     if index is not None:
+        if index < 0:
+            raise ValueError("negative set index")
         d = d[799 * index:799 * index + 800]
-    if len(d) < 800:
+    if len(d) != 800:
         raise SystemExit(f"{path}: need 800 bytes, got {len(d)}")
-    return d[:800]
+    if d[0] != 0xFF or bytes(8) in d:
+        raise ValueError(f"{path}: invalid S6 header or zero-byte run")
+    frames = s6.decode_table(d).block_frames()
+    if max(frames.values()) > lint.MAX_FRAMES or any(not frames[k] for k in (0, 1, 2, 3, 5, 6)):
+        raise ValueError(f"{path}: invalid stock block lengths")
+    return d
 
 
 def pwr_from_header(e: bytes, prefix: str) -> str:
@@ -117,8 +134,8 @@ def assemble(base: bytes, tracks: dict, lutc=None, right_align: bool = True) -> 
     return s6.finalize(t, last_byte=base[799])
 
 
-def report(name: str, e: bytes, pwr: str, panel: str, pll: int, codes=None):
-    r = lint.lint_s6(e, panel, pwr, pll, codes=codes)
+def report(name: str, e: bytes, pwr: str, panel: str, pll: int, codes=None, measured=None, stock=None):
+    r = lint.lint_s6(e, panel, pwr, pll, codes=codes, measured=measured, stock=stock)
     t = s6.decode_table(e)
     print(f"{name}: {t.refresh_frames()} frames; PWR {pwr}; PLL {pll:02X}; lint {'PASS' if r['pass'] else 'FAIL'}")
     for x in r["fail"] + r["warn"] + r["info"]:
@@ -132,11 +149,14 @@ def report(name: str, e: bytes, pwr: str, panel: str, pll: int, codes=None):
 def check_73_structure(t: s6.Table, row0_drop: int):
     """the 7.3in sets we read: row 0 = pre-pulse (group A) + balanced S/K pairs repeated R_B times (group B);
     row 1 = a short S/K pair repeated R_A times. Refuse other structures."""
+    if not 0 <= row0_drop <= 255:
+        raise ValueError("invalid row-0 drop")
     for k in [0, 1, 2, 3, 5, 6]:
         r0, r1 = t.slots[k].rows[0], t.slots[k].rows[1]
         b_lv = {s6.norm_level(p.level) for p in r0.phases[3:] if p.tp}
         a1_lv = {s6.norm_level(p.level) for p in r1.phases[:3] if p.tp}
-        if not (b_lv <= {"S", "K"} and r0.RB >= row0_drop and a1_lv <= {"S", "K"} and r1.RA > 1):
+        if not (r0.M and r1.M and b_lv == {"S", "K"} and r0.RB >= row0_drop
+                and a1_lv == {"S", "K"} and r1.RA > 1):
             raise SystemExit(f"slot {k}: row structure differs from the sets we edited (see docs/format-s6.md 5); "
                              f"refusing to guess")
 
@@ -187,10 +207,12 @@ def flash73(e: bytes, shake: int = 0, keep_w_gap: bool = False, w_gap_min: int =
     return assemble(e, tracks), {"pwr": pwr, "codes": [0, 1, 2, 3, 4, 5, 6]}
 
 
-def gapless_scaled(rows: list, f: float, V: dict) -> list:
-    """N1/N2 track variant: level-0 phases >= 15 frames in non-repeated groups removed; for f < 1 also long single
-    drive phases (>= 20 fr) and repeated groups (R >= 3) scaled by f; then rebalanced by nudging the longest
-    single drive phase (+-80 frames)."""
+def gapless_scaled(rows: list, f: float, V: dict, preserve_dwell: bool = False, matched: bool = False) -> list:
+    """N1/N2 scaling. Preserve green dwell, remove long single idle phases elsewhere.
+    The matched green variants scale drive repeat counts only. Other variants also scale long
+    individual drives. Correct residual imbalance by adjusting one single drive phase."""
+    if not 0 < f <= 1:
+        raise ValueError("track scale must be in (0, 1]")
     out = copy.deepcopy(rows)
     for r in out:
         if r.M != 1 or not r.frames():
@@ -199,13 +221,17 @@ def gapless_scaled(rows: list, f: float, V: dict) -> list:
             rep = getattr(r, rk)
             if rep == 1:
                 for p in ph:
-                    if s6.norm_level(p.level) == "" and p.tp >= 15:
+                    if not preserve_dwell and s6.norm_level(p.level) == "" and p.tp >= 15:
                         p.tp = 0
-                    elif f < 1 and s6.norm_level(p.level) != "" and p.tp >= 20:
+                    elif not matched and f < 1 and s6.norm_level(p.level) != "" and p.tp >= 20:
                         p.tp = max(1, round(p.tp * f))
             elif f < 1 and rep >= 3:
+                if matched and not any(s6.norm_level(p.level) for p in ph):
+                    continue
+                if preserve_dwell and not matched and any(p.tp and not s6.norm_level(p.level) for p in ph):
+                    continue
                 setattr(r, rk, max(1, round(rep * f)))
-    if f < 1 and abs(q_rows(out, V)) > 0.5:
+    if (f < 1 or matched) and abs(q_rows(out, V)) > 0.5:
         best = (abs(q_rows(out, V)), None, None)
         for r in out:
             if r.M != 1:
@@ -216,7 +242,7 @@ def gapless_scaled(rows: list, f: float, V: dict) -> list:
                 for i, p in enumerate(ph):
                     if not s6.norm_level(p.level) or not p.tp:
                         continue
-                    base, top = p.tp, (127 if i == 2 else 255)
+                    base, top = p.tp, (127 if matched or i == 2 else 255)
                     for d in range(-min(base - 1, 80), 81):
                         if base + d > top:
                             continue
@@ -230,18 +256,42 @@ def gapless_scaled(rows: list, f: float, V: dict) -> list:
     return [r for r in out if r.frames()]
 
 
-def track73(e: bytes, colour: str, f: float, rail: float = 14.98) -> tuple[bytes, dict]:
-    """one N1-style single-colour table: the S3 track of `colour` (G: the F1e G slot), gapless and scaled by f,
-    right-aligned in its N2 slot (K0 Y2 R3 B5 W6 G7), border slot 1 = HOME, code 4 hold.
-    Balance is computed at `rail` volts for the strong rails (14.98 V = what we measured on the 7.3in)."""
+GREEN_VARIANTS = {"GQ_0750": (0.75, 15), "GD_1000": (1.0, 30)}
+
+
+def matched_green(rows: list, f: float, V: dict, green: str) -> list:
+    """R-0241. Scale drive repetitions only, then shorten the two idle phases together."""
+    if green not in GREEN_VARIANTS or f != GREEN_VARIANTS[green][0]:
+        raise ValueError("GQ_0750 requires scale 0.75, GD_1000 requires scale 1")
+    out = gapless_scaled(rows, f, V, preserve_dwell=True, matched=True)
+    dwell = [r for r in out[1:-1] if is_level0(r) and r.M == r.RA == 1
+             and [p.tp for p in r.phases[:2]] == [60, 60]]
+    if len(dwell) != 1:
+        raise ValueError("expected one internal set-6 green dwell")
+    for p in dwell[0].phases[:2]:
+        p.tp = GREEN_VARIANTS[green][1]
+    return out
+
+
+def track73(e: bytes, colour: str, f: float, rail: float = 14.98, *, green: str | None = None) -> tuple[bytes, dict]:
+    """Scale one S3 colour or F1e green. Keep green dwell unless a named variant shortens it.
+    Right-align in the N2 slot (K0 Y2 R3 B5 W6 G7), border slot 1 = HOME, code 4 hold.
+    Balance uses our 7.3in strong rail measurement by default."""
     pwr = pwr_from_header(e, "3F 00")
     V = charge.level_volts(charge.weak_codes_from(b"", pwr, "custom"), rail, -rail)
-    s3, _ = flash73(e)
-    src = {"K": (s3, 0), "Y": (s3, 2), "R": (s3, 3), "B": (s3, 5), "W": (s3, 6), "G": (fast73(e, 4), 6)}
     slot = {"K": 0, "Y": 2, "R": 3, "B": 5, "W": 6, "G": 7}
-    tb, k = src[colour]
+    if colour not in slot:
+        raise ValueError("unknown track colour")
+    tb, k = (fast73(e, 4), 6) if colour == "G" else (flash73(e)[0], slot[colour])
     rows = strip_leading_level0(s6.live_rows(s6.decode_table(tb).slots[k].rows))
-    rows = gapless_scaled(rows, f, V)
+    if green is not None:
+        if colour != "G":
+            raise ValueError("matched green variants require colour G")
+        rows = matched_green(rows, f, V, green)
+    else:
+        if colour == "G":
+            rows = strip_trailing_level0(rows)
+        rows = gapless_scaled(rows, f, V, preserve_dwell=colour == "G")
     return assemble(e, {slot[colour]: rows, 1: pack(HOME)}), {"pwr": pwr, "codes": [slot[colour], 1, 4]}
 
 
@@ -265,13 +315,28 @@ def fold_balance(row0: Row, rest: list, V: dict) -> list:
     return pack([(lv, n)]) + [r]
 
 
+def check_709_structure(t: s6.Table):
+    """The dual-chip edits require two shake rows and live forming rows."""
+    for k in (0, 1, 2, 3, 5, 6):
+        rows = t.slots[k].rows
+        if not rows[0].frames() or not any(r.frames() and not is_level0(r) for r in rows[5:]):
+            raise ValueError(f"slot {k}: missing 7.09 opening or forming track")
+        for r in rows[1:3]:
+            active = {s6.norm_level(lv) for lv, n in r.segments() if n} - {""}
+            if active != {"S", "K"}:
+                raise ValueError(f"slot {k}: unexpected 7.09 shake rows")
+
+
 def fast709(e: bytes, variant: str = "G13") -> tuple[bytes, dict]:
     """7.09in fast full from YOUR set-4 image. F3c: drop stock rows 1-2 (shake); G13: drop rows 1-3.
     Opening (row 0) rebalanced in place, openings padded to one length, LUTC rate schedule at PLL 08:
     F3c: opening at rate code 7, rest code 2. G13: opening code 7, first 50 % of the colour rows code 3, rest 2."""
+    if variant not in ("F3c", "G13"):
+        raise ValueError("unknown 7.09 variant")
     pwr = pwr_from_header(e, "0F 00")
     V = volts(pwr)
     t = s6.decode_table(e)
+    check_709_structure(t)
     colour_from = 3 if variant == "F3c" else 4
     slots = {}
     for k in [0, 1, 2, 3, 5, 6]:
@@ -359,6 +424,9 @@ def mix709(e4: bytes, e5: bytes, shake: int = 8, a: int = 16, b_stretch: float =
     Vn, Vm = charge.level_volts(wc), charge.level_volts(wc, *MEAS_709)
     t4, t5 = s6.decode_table(e4), s6.decode_table(e5)
 
+    check_709_structure(t4)
+    check_709_structure(t5)
+
     def form(t, k):
         return [r for i, r in enumerate(copy.deepcopy(t.slots[k].rows)) if i in (5, 6, 7) and r.M and r.frames()]
     src = {0: form(t5, 0), 1: form(t4, 1), 2: form(t5, 2), 5: stretch(form(t5, 5), b_stretch)}
@@ -376,37 +444,96 @@ def mix709(e4: bytes, e5: bytes, shake: int = 8, a: int = 16, b_stretch: float =
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("replica"); p.add_argument("set"); p.add_argument("out"); p.add_argument("--pwr-prefix", default="3F 00")
-    p.add_argument("--panel", default="7.3")
+    p = sub.add_parser("replica"); p.add_argument("set"); p.add_argument("out"); p.add_argument("--pwr-prefix")
+    p.add_argument("--panel", choices=("7.3", "7.09"), default="7.3")
     p = sub.add_parser("fast73"); p.add_argument("set"); p.add_argument("out"); p.add_argument("--row0-drop", type=int, default=5)
     p = sub.add_parser("flash73"); p.add_argument("set"); p.add_argument("out"); p.add_argument("--shake", type=int, default=0)
     p.add_argument("--keep-w-gap", action="store_true")
-    p = sub.add_parser("track73"); p.add_argument("set"); p.add_argument("out"); p.add_argument("--colour", required=True)
+    p = sub.add_parser("track73"); p.add_argument("set"); p.add_argument("out"); p.add_argument("--colour", required=True, type=str.upper, choices=list("KWYRBG"))
     p.add_argument("--scale", type=float, default=1.0)
+    p.add_argument("--green", choices=sorted(GREEN_VARIANTS))
     p = sub.add_parser("fast709"); p.add_argument("set"); p.add_argument("out"); p.add_argument("--variant", default="G13", choices=("G13", "F3c"))
     p = sub.add_parser("mix709"); p.add_argument("set4"); p.add_argument("set5"); p.add_argument("out")
     for s in sub.choices.values():
         s.add_argument("--index", type=int, help="set index inside a multi-set read (799 B stride)")
+        s.add_argument("--live-set", help="compare against a fresh 800-byte read-back (ignores byte 799)")
+        s.add_argument("--vsh", type=float, help="measured positive strong rail in V")
+        s.add_argument("--vsl", type=float, help="measured negative strong rail in V")
     a = ap.parse_args(argv)
-    if a.cmd == "mix709":
-        e, meta = mix709(read_set(a.set4, a.index), read_set(a.set5, a.index))
-        panel = "7.09"
+    try:
+        return build_checked(a)
+    except (OSError, ValueError, OverflowError) as exc:
+        ap.error(str(exc))
+
+
+def build_checked(a):
+    panel = a.panel if a.cmd == "replica" else ("7.09" if a.cmd.endswith("709") else "7.3")
+    paths = [a.set4, a.set5] if a.cmd == "mix709" else [a.set]
+    if Path(a.out).resolve() in {Path(p).resolve() for p in paths + [a.live_set] if p}:
+        raise ValueError("output must differ from the stock input")
+    sources = [read_set(path, a.index) for path in paths]
+    if a.live_set:
+        live = read_set(a.live_set)
+        if not any(live[:799] == src[:799] for src in sources):
+            raise ValueError("stock source does not match the live band")
+        for src in sources:
+            frames = s6.decode_table(src).block_frames()
+            if panel == "7.09":
+                for k in (4, 7):
+                    if frames[k] == 0:
+                        frames.pop(k)
+            if len(set(frames.values())) != 1:
+                raise ValueError("unequal stock block lengths, check read-back")
     else:
-        src = read_set(a.set, a.index)
+        print("Offline only. Live band unverified.", file=sys.stderr)
+    for src in sources:
+        print("Stock SHA256 (799 bytes)", hashlib.sha256(src[:799]).hexdigest())
+    if a.vsh is not None or a.vsl is not None:
+        if (a.vsh is None or a.vsl is None or not math.isfinite(a.vsh)
+                or not math.isfinite(a.vsl) or not a.vsl < 0 < a.vsh):
+            raise ValueError("supply both --vsh and --vsl with finite, correctly signed measurements")
+    if a.cmd == "mix709":
+        if sources[0][:799] == sources[1][:799]:
+            raise ValueError("mix709 needs distinct cool and warm sets")
+        print("Experimental mixed sets. Band compatibility unverified.", file=sys.stderr)
+        e, meta = mix709(*sources)
+    else:
+        src = sources[0]
         if a.cmd == "replica":
-            e, meta, panel = src, {"pwr": pwr_from_header(src, a.pwr_prefix)}, a.panel
+            prefix = "3F 00" if panel == "7.3" else "0F 00"
+            if a.pwr_prefix is not None and charge.parse_hex(a.pwr_prefix) != bytes.fromhex(prefix):
+                raise ValueError("PWR prefix differs from selected panel profile")
+            e, meta = src, {"pwr": pwr_from_header(src, prefix)}
         elif a.cmd == "fast73":
-            e, meta, panel = fast73(src, a.row0_drop), {"pwr": pwr_from_header(src, "3F 00")}, "7.3"
+            e, meta = fast73(src, a.row0_drop), {"pwr": pwr_from_header(src, "3F 00")}
         elif a.cmd == "flash73":
-            (e, meta), panel = flash73(src, a.shake, a.keep_w_gap), "7.3"
+            if not 0 <= a.shake <= 24:
+                raise ValueError("shake count outside the eight-row capacity")
+            e, meta = flash73(src, a.shake, a.keep_w_gap)
         elif a.cmd == "track73":
-            (e, meta), panel = track73(src, a.colour.upper(), a.scale), "7.3"
+            e, meta = track73(src, a.colour, a.scale, green=a.green)
         else:
-            (e, meta), panel = fast709(src, a.variant), "7.09"
-    open(a.out, "wb").write(e)
+            e, meta = fast709(src, a.variant)
     pll = meta.get("pll", 0x02 if panel == "7.3" else 0x04)
-    r = report(a.out, e, meta["pwr"], panel, pll, meta.get("codes"))
-    return 0 if r["pass"] else 1
+    if a.vsh is None:
+        measured = meta.get("measured", MEAS_709 if panel == "7.09" else (14.98, -14.98))
+        print("Using lab reference rails (V)", measured)
+    else:
+        measured = (a.vsh, a.vsl)
+        print("Using supplied measured rails (V)", measured)
+    stock = min(sources, key=lambda s: charge.stock_worst(s, measured))   # mix709 has two, take the stricter one
+    r = report(a.out, e, meta["pwr"], panel, pll, meta.get("codes"), measured, stock)
+    if not r["pass"]:
+        print("No output written. Any existing file is unchanged.", file=sys.stderr)
+        return 1
+    tmp = tempfile.NamedTemporaryFile(dir=Path(a.out).parent, delete=False)
+    try:
+        with tmp:
+            tmp.write(e)
+        os.replace(tmp.name, a.out)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+    return 0
 
 
 if __name__ == "__main__":

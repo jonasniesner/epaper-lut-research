@@ -40,10 +40,17 @@ The level bytes (b0 for group A, b1 for group B) hold a 2-bit field per phase, a
   keeps the analog values a table was built for in its header and writes them to the registers.
 - Rail law on the 2.9in: `|V| = 2.975 + 0.0991 x code` (about 3.0 + 0.1 x code).
 - Custom-mode VCOM: we send VDCS `0xA0` / `0xA4` (bit 7 = use the register VCOM). Stock uses the MTP VCOM.
-- Which header byte feeds which rail in Mode 1 (byte 2 or byte 3) is disputed between our scope reading and our DC
-  fit. Our tables put the same value in bytes 2 and 3, chosen inside the stock range, so either reading is a stock value.
-- Stay inside your panel's stock header envelope (decode your own MTP bands, section 9). On our 2.9in:
-  byte 1 17-47, byte 2 0x22-0x32, byte 3 0x78, byte 4 17-44, PLL 02 or 08.
+- Bytes 2 and 3 set the black and the white rail of Mode 1 (section 4). **In the registers byte 2 is black and byte 3 is
+  white:** on the scope 0x2D in byte 3 gave -7.2 to -7.5 V and 0x41 gave -9.1 V [1 ex].
+- **Stock sets list the two the other way round** [prov]. In all nine different 2.9in stock tables byte 3 is 0x78 (14.9 V).
+  With byte 2 as white and byte 3 as black all nine balance within 50 V x frames per code. In register order every one
+  misses by more than 1300. So swap bytes 2 and 3 when you copy them from a stock set into the registers. We have not
+  confirmed this with a replica on the panel yet.
+- Stay inside your panel's stock header envelope (decode your own MTP bands, section 9). On our 2.9in, in the order of
+  the stock sets: byte 1 17-47, byte 2 0x22-0x32, byte 3 0x78, byte 4 17-44, PLL 02 or 08. In the registers that is
+  black 0x78 and white 0x22-0x32 (6.3 to 7.9 V).
+- The nine tables in `luts/bwry/` have white at 0x2D or 0x32, inside that range. Their black byte has the same value
+  instead of 0x78, but none of them drives black in Mode 1. Three of them use PLL 07, which is not a stock value.
 
 ## 4. Mode-1 block (measured)
 
@@ -73,10 +80,10 @@ the model (K10|W10: 11 frames -> 239 ms).
 
 ## 7. DC models and gate (our rule)
 
-`bwry.dc()` sums V x frames per code. Two models, because the Mode-1 rail order is disputed:
-- **Model B** ("Mode-aware", balances every stock band we decoded within about 15 V x frames except three):
-  Mode 0: K +15, W -15, L +V(byte 1); Mode 1: K +15, W -V(byte 2), L +V(byte 4).
-- **Model A** (scope field order): Mode 1: K +V(byte 2), W -V(byte 3), L +V(byte 4); Mode 0 as B.
+`bwry.dc()` sums V x frames per code. The two models take bytes 2 and 3 in the two orders of section 3. In both, Mode 0
+is K +15, W -15, L +V(byte 1).
+- **Model A** (register order, for a table you upload): Mode 1: K +V(byte 2), W -V(byte 3), L +V(byte 4).
+- **Model B** (order of the stock sets, for a decoded MTP band): Mode 1: K +15, W -V(byte 2), L +V(byte 4).
 
 Our gate: |DC| <= 15 V x frames per code under **both** models (full tables), or |code 0 + code 1| <= 15 for
 differential window partials (a pixel toggles between the two codes). Re-trim whenever VSN_1 changes.

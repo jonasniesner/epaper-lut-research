@@ -44,7 +44,7 @@ class TestIncludedTables(unittest.TestCase):
                 panel = "7.09" if m["name"].startswith("s709") else "7.3"
                 r = lint.lint_s6(e, panel, w["PWR"], int(m["pll"], 16), codes=w["codes"])
             else:
-                r = lint.lint_bwry(e, pair="window" in w.get("note", ""))
+                r = lint.lint_bwry(e, pair=m["charge_mode"] == "pair")
             self.assertTrue(r["pass"], (m["name"], r["fail"]))
 
     def test_predicted_time(self):
@@ -57,7 +57,8 @@ class TestIncludedTables(unittest.TestCase):
         for m in MAN:
             e = (ROOT / "luts" / m["file"]).read_bytes()
             txt = (ROOT / "luts" / m["file"]).with_suffix(".txt").read_text()
-            self.assertIn(hashlib.sha1(e).hexdigest(), txt)
+            codec = s6 if len(e) == 800 else bwry
+            self.assertEqual(codec.describe(e, m["name"]).strip(), txt.split("lint:")[0].strip())
 
 
 class TestLZSS(unittest.TestCase):

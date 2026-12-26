@@ -100,6 +100,7 @@ We publish no stock tables. The structure we saw on both panels, which the recip
 - the remaining rows = the forming track that sets the colour; the W track on the 7.3in contains a long level-0 dwell row,
   and the G track has an internal level-0 dwell that matters (see [partial-modes.md](partial-modes.md));
 - stock sets are DC-balanced against 0 V within 0.69 S-frames (7.3in) and 1.43 (7.09in) at nominal +-15 V rails.
+  At the rails we measured on the 7.09in they are not ([safety.md](safety.md) rule 3).
 
 ## 6. Frame time (measured)
 

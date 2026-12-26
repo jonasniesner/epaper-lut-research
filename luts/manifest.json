@@ -214,6 +214,7 @@
    "measured_result": "DRF 0.24-0.26 s; fine for counters that rarely re-toggle a pixel, but blocks driven back and forth drift to 12-20 dE00 (lean, 20 updates) and 13.6 (product cycle, 100)",
    "refs": "R-0045, R-0198, R-0237, R-0238",
    "flags": "[1 ex] [cam] [prov]",
+   "charge_mode": "pair",
    "lint": "PASS",
    "origin": "from-scratch (our synthetic segments; no stock rows)",
    "licence": "CC-BY-SA-4.0"
@@ -235,6 +236,7 @@
    "measured_result": "DRF 1.1 s per number; holds Y within 0.9 dE00 of itself, but Y is 8.5 dE00 from stock yellow",
    "refs": "R-0045, R-0198, R-0217",
    "flags": "[1 ex] [cam]",
+   "charge_mode": "pair",
    "lint": "PASS",
    "origin": "from-scratch (our synthetic segments; no stock rows)",
    "licence": "CC-BY-SA-4.0"
@@ -256,6 +258,7 @@
    "measured_result": "real product unit: lean cycle K 1.6 / W 2.4 dE00 vs stock; product cycle after 100 updates K 3.1 / W 2.9; outside-window black fades +3.8 L* at 20, +8.1 at 100 on the product cycle (one stock refresh restores it), <= +0.9 on the lean cycle",
    "refs": "R-0237, R-0238",
    "flags": "[1 ex] [cam] [prov]",
+   "charge_mode": "pair",
    "lint": "PASS",
    "origin": "from-scratch (our synthetic segments; no stock rows)",
    "licence": "CC-BY-SA-4.0"
@@ -277,6 +280,7 @@
    "measured_result": "toggled white gets worse (5.6-5.9 dE00 vs 2.4-3.0 without shake); shake does not help on this panel",
    "refs": "R-0237",
    "flags": "[1 ex] [cam] [prov]",
+   "charge_mode": "pair",
    "lint": "PASS",
    "origin": "from-scratch (our synthetic segments; no stock rows)",
    "licence": "CC-BY-SA-4.0"
@@ -298,6 +302,7 @@
    "measured_result": "13.0 s; best fast white (rested worst 5.4-6.2, median 3.0 dE00 on the full chart); on K/W cells white 1.4-1.6 but black 8-11 dE00 short; does not pass",
    "refs": "R-0200, R-0202, R-0203, R-0219",
    "flags": "[1 ex] [cam]",
+   "charge_mode": "per-code",
    "lint": "PASS",
    "origin": "from-scratch (our synthetic segments; no stock rows)",
    "licence": "CC-BY-SA-4.0"
@@ -319,6 +324,7 @@
    "measured_result": "17.9 s, K bands 2.3-3.6 dE00, W 0.8; no faster than stock in practice; does not pass",
    "refs": "R-0219, R-0237",
    "flags": "[1 ex] [cam]",
+   "charge_mode": "per-code",
    "lint": "PASS",
    "origin": "from-scratch (our synthetic segments; no stock rows)",
    "licence": "CC-BY-SA-4.0"
@@ -340,6 +346,7 @@
    "measured_result": "9.0 s per pass; cannot clear a Y/R prior (27-30 dE00 on white over Y/R): failed",
    "refs": "R-0198",
    "flags": "[1 ex] [cam]",
+   "charge_mode": "per-code",
    "lint": "PASS",
    "origin": "from-scratch (our synthetic segments; no stock rows)",
    "licence": "CC-BY-SA-4.0"
@@ -361,6 +368,7 @@
    "measured_result": "11.58 s; toggle amplitude 28-33 L*, held background within 0.2 L*, but the end image is 8.7-11 dE00 off stock (wedges 5-8 L* too dark): not clean",
    "refs": "followups/bwry29 B2 (no R-id)",
    "flags": "[1 ex] [cam] [prov]",
+   "charge_mode": "per-code",
    "lint": "PASS",
    "origin": "from-scratch (our synthetic segments; no stock rows)",
    "licence": "CC-BY-SA-4.0"
@@ -406,6 +414,7 @@
    "measured_result": "the LNULL arm (all 0 V, windowed, lean cycle) held outside black within +0.03 L* per cycle after a +2.8 L* session-open step",
    "refs": "R-0217, followups/bwry29 B1",
    "flags": "[generated] [1 ex]",
+   "charge_mode": "per-code",
    "lint": "PASS",
    "origin": "from-scratch (generated)",
    "licence": "CC-BY-SA-4.0"

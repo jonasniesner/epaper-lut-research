@@ -1,0 +1,55 @@
+{
+  "panel": "7.3",
+  "unit": "A",
+  "band": 6,
+  "build": "review-v1",
+  "stock_sha256": "simulation-only",
+  "updates": [
+    {
+      "transitions": {
+        "WK": 1292,
+        "KW": 771
+      }
+    },
+    {
+      "transitions": {
+        "WG": 111
+      }
+    },
+    {
+      "transitions": {
+        "WB": 1274
+      }
+    },
+    {
+      "transitions": {
+        "WR": 2800
+      }
+    },
+    {
+      "transitions": {
+        "YB": 2953,
+        "WB": 4991
+      }
+    },
+    {
+      "transitions": {
+        "WK": 1017,
+        "KW": 937,
+        "WG": 111
+      }
+    },
+    {
+      "transitions": {
+        "GB": 361,
+        "WG": 2800
+      }
+    },
+    {
+      "transitions": {
+        "WY": 11365,
+        "WK": 1448
+      }
+    }
+  ]
+}

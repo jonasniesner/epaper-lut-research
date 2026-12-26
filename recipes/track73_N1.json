@@ -15,7 +15,7 @@
  ],
  "expected": {
   "refresh": "dashboard 8.8 s, random 10.6 s (vs 14.6 s packed)",
-  "quality": "changed pixels median 1.0-1.4; 100 updates no drift"
+  "quality": "changed pixels median 1.0-1.4; 94 custom draws in 100 requests, stock checkpoints"
  },
  "refs": "R-0236, R-0239, R-0241",
  "flags": "[1 ex] [cam]",

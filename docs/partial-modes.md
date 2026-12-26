@@ -7,6 +7,8 @@ Our pass bar: median <= 1.5 and worst <= 3 dE00. R-ids point to [results.md](res
 Tables marked **(recipe)** are derived from a stock waveform set and are published only as a recipe
 (`recipes/`, `tools/epdlut/recipe.py`). Tables marked **(table)** are in `luts/`.
 
+The [offline review](offline-review.md) has the sample counts and a second scoring for some of these results.
+
 ## Shared rules (S6 class)
 
 - One table per update. Every slot runs for the whole refresh, so **refresh length = longest track**.
@@ -27,7 +29,7 @@ Tables marked **(recipe)** are derived from a stock waveform set and are publish
 | Flashing partial, 2 shakes ("L1b") | 7.3in | 17.6 s | W from dark 0.57; 20 updates median 0.49-0.57 | recipe `flash73 --shake 2 --keep-w-gap` |
 | Flashing partial, mixed sets ("G7_N8_mixB") | 7.09in | 11.5 s (stock 30-35 s) | median 0.60-0.74, worst < 1.7 in both bands; 100 updates +0.06 | recipe `mix709` |
 | Transition-aware (spare codes) | 7.09in | 9.0-10.3 s | median 0.54-0.82, worst 2.2-2.8 | recipe notes only |
-| Host-aware per-update table ("N2") | 7.3in | 8.8 s dashboard, 10.6 s random | changed 1.0-1.4; 100 updates no drift | recipe `track73` + host assembly |
+| Host-aware per-update table ("N2") | 7.3in | 8.8 s dashboard, 10.6 s random | changed 1.0-1.4; 94 custom draws in 100 requested changes | recipe `track73` + host assembly |
 | Colour-subset table | 7.3in | K/Y/B only 13.55 s | = control | recipe `flash73`, unused slots empty |
 | Short single-colour tracks | 7.3in | B from W 1.0 s; Y 5.2 s, B 4.9 s from any prior | <= 1.5, prior-specific | recipe `track73 --scale` |
 | One-way K tick | 7.3in / 7.09in | 13.2 s / 9.6 s | no fade on the lean path | recipe notes only |
@@ -98,8 +100,10 @@ Sequence per update: partial window (`0x83`), image data, CDI, register LUT (LUT
   is cut after every update; one stock refresh restores it. With the lean cycle (one link; RST, init, LUT and PON once,
   then only window, data, CDI and refresh per update) it stayed within +0.9. On our lab board the same panel faded
   +23 L* in 20 updates on one day and +1.6 over 90 the day before (panel state, unexplained).
-- The lean cycle keeps the rails up between updates. If you use it, bound it: POF after N updates or T seconds idle,
-  and always before sleep.
+- The lean cycle kept the rails up between updates. That breaks [safety rule 5](safety.md), so do not copy it: send POF with
+  `02 00` after every refresh.
+- Differential tables require alternating per-pixel drives. Never repaint unchanged pixels or mix tables on a pixel before a stock resync.
+  Check the cumulative residual of completed pairs under both models. See `epdlut.pairs`.
 
 ## JD-BWRY: full-frame fast (failed)
 
@@ -133,7 +137,7 @@ the host or the device, whichever builds the update.
 | Host-aware (N2) | Each pixel's previous colour, and the set of transitions in this update (picks the tracks). |
 | Short tracks, one-way ticks | The exact previous colour: tracks only work from the prior they were tuned on. |
 | Home/mark | Each pixel's state (home or mark) and the toggle count since the last resync. |
-| BWRY windowed | The window's previous content; whether it contains colour; update count; whether the link and rails are still up. |
+| BWRY windowed | Previous pixels, drive mask, pair history, waveform identity, remaining budget and power cycle. |
 
 For every mode also keep: whether the last refresh was stock or custom; the last pre-upload temperature read and the
 band it picked. Keep this across sleep and power loss. **If it is lost, the next update must be a stock full refresh.**
