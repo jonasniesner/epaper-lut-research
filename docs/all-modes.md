@@ -7,7 +7,7 @@ One line per mode. Panels: 7.3in (S6 class, one unit "unit A"), 7.09in (S6 class
 | # | Mode | Family | Status | Refresh | Quality | R-ids |
 |---|---|---|---|---|---|---|
 | 1 | Stock full refresh | all | reference | 7.3: 22.3 s; 7.09: 30.2 s / 34.5 s; 2.9: 19.7 s or 34.2 s by band | reference | R-0001, R-0031, R-0194 |
-| 2 | Stock with a faster frame clock (PLL) | all | works, colour cost | 7.09 PLL 04 22.6 s; 2.9 PLL 07 9.2 s; 7.3 PLL 08 19.2 s | 7.09 max 2.7; 2.9 about -8 % chroma | R-0032, R-0046, R-0013 |
+| 2 | Stock with a faster frame clock (PLL) | all | works, colour cost | 7.09 PLL 04 22.6 s; 2.9 PLL 05 11.8 s, PLL 07 8.4-9.2 s; 7.3 PLL 08 19.2 s | 7.09 max 2.7; 2.9 PLL 05 red 7-9, rest up to 3; 2.9 PLL 07 up to 21 (note 2) | R-0032, R-0046, R-0013 |
 | 3 | Booster fast tail | BWRY 2.66 only | partial [1 ex] | 14.2 s vs 19.4 s | red -20 % chroma | R-0058 |
 | 4 | Byte-true stock replica in custom mode | S6 | verified | = stock | 0.04-0.4 | R-0186, R-0229, R-0240 |
 | 5 | Custom fast full (shake trim) | S6 | verified | 7.3 16.2-16.7 s; 7.09 17.5-21.7 s | 7.3 median 0.33; 7.09 worst 0.7-2.0 | R-0199, R-0205, R-0231, R-0201, R-0204 |
@@ -33,6 +33,10 @@ One line per mode. Panels: 7.3in (S6 class, one unit "unit A"), 7.09in (S6 class
 
 Notes:
 - 2: dose follows time. Green on the 7.09in needs about 20 ms frames; rate codes 5-7 on the 7.3in lose K and G by 9-19 dE00.
+  On the 2.9in use PLL 05, not 07. Solid colours against a stock refresh, dE00 at 25 / 19 °C [1 ex] [cam]:
+  - PLL 05 (11.8 / 20.2 s): white 3.1 / 1.0, black 1.9 / 1.2, yellow 0.6 / 2.4, red 6.6 / 9.2.
+  - PLL 07 (8.4 / 14.4 s): white 15.3 / 6.5, black 6.1 / 20.5, yellow 1.1 / 4.0, red 16.1 / 15.6.
+  - Stock takes 19.8 / 34.2 s. Our earlier "-8 % chroma" for PLL 07 was a mean over 16 mixed colours, which hides this.
 - 4 is the acceptance test for any upload path: if the replica does not match stock, nothing else will.
 - 5: start from the live stock set, remove S/K shake pairs, keep forming rows and frame time. Scrub (stock refresh)
   every ~10 fast refreshes: 20 back-to-back fast refreshes grew the worst error from 2.0 to 4.1.
