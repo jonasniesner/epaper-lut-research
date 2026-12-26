@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from .s6 import enc, val
 
 LEN = 535
+MAX_FRAMES = 20000  # offline resource bound, not a physical limit
 PAD = 0xEF
 NBLK = 6
 FIELDS = ((5, 2), (3, 0), (1, 6))          # (hi, lo) bit per phase
@@ -54,11 +55,11 @@ class BRow:
 
     def segments(self) -> list:
         s = []
+        if self.frames() > MAX_FRAMES:
+            raise ValueError("row exceeds frame limit")
         for _ in range(self.M):
-            for _ in range(self.RA):
-                s += [x for x in self.A if x[1]]
-            for _ in range(self.RB):
-                s += [x for x in self.B if x[1]]
+            s += [x for x in self.A if x[1]] * self.RA
+            s += [x for x in self.B if x[1]] * self.RB
         return s
 
 
@@ -80,6 +81,8 @@ class BBlock:
         return total
 
     def segments(self) -> list:
+        if self.frames() > MAX_FRAMES:
+            raise ValueError("block exceeds frame limit")
         s = []
         for r in self.rows:
             if r.M == 0:
@@ -89,7 +92,9 @@ class BBlock:
 
     def terminated(self) -> bool:
         """an M = 0 row ends the block; a block that uses all 8 rows ends after row 7 (seen in stock colour waves)."""
-        return any(r.M == 0 for r in self.rows) or all(r.M for r in self.rows)
+        return any(r.M == 0 for r in self.rows) or (
+            len(self.rows) == 8 and all(r.frames() > 0 for r in self.rows)
+        )
 
 
 @dataclass
@@ -222,7 +227,17 @@ def build(header7: bytes, block_segs: dict, end_frames: int = 1) -> bytes:
     """535 B table from {block index: [(level, frames), ...]}.
     Every block is padded with 0 V to one common length (+ end_frames of 0 V), unused blocks are 0 V for the whole
     length (stock never has an empty block), and every block gets an M = 0 terminator row."""
+    if len(header7) != 7 or type(end_frames) is not int or end_frames < 0:
+        raise ValueError("expected 7 header bytes and nonnegative end frames")
+    block_segs = {k: list(v) for k, v in block_segs.items()}
+    for k, segs in block_segs.items():
+        if type(k) is not int or not 0 <= k < NBLK:
+            raise ValueError("invalid block index")
+        if any(lv not in CODE or type(n) is not int or n < 0 for lv, n in segs):
+            raise ValueError("invalid level or duration")
     dur = max(sum(n for _, n in v) for v in block_segs.values()) + end_frames
+    if not 1 <= dur <= MAX_FRAMES:
+        raise ValueError("duration outside frame bounds")
     hdr = bytes(header7[:7]) + bytes([enc(1)])
     blocks = []
     for k in range(NBLK):
@@ -258,13 +273,21 @@ def rail_v(code: int) -> float:
     return 2.975 + 0.0991 * code
 
 
-def dc(e: bytes, model: str = "B", vsn1: float | None = None) -> list:
+def mode1_levels(t) -> set:
+    """levels the pixel blocks drive in Mode-1 frames (block 5 drives K or L)."""
+    m5 = t.per_frame(5)
+    return {lv for k in range(1, 5) for lv, m in zip(t.per_frame(k), m5) if m in ("K", "L")} - {"0"}
+
+
+def dc(e: bytes, model: str = "B", vsn1: float | None = None, *, rounded: bool = True) -> list:
     """net V x frames per pixel code 0..3.
     Mode of a frame: Mode 1 when block 5 drives K or L in that frame (its lo bit), else Mode 0.
-    model B ('Mode-aware'; balances all stock bands we decoded):
-        Mode 0: K +15, W -15, L +V(byte 1); Mode 1: K +15, W -V(byte 2), L +V(byte 4)
-    model A (scope field order): Mode 1: K +V(byte 2), W -V(byte 3), L +V(byte 4); Mode 0 as B.
+    Mode 0: K +15, W -15, L +V(byte 1). In Mode 1 the models differ in the order of bytes 2 and 3 (format-bwry.md 3):
+    model A, register order (scope, a table you upload): K +V(byte 2), W -V(byte 3), L +V(byte 4)
+    model B, order of the stock sets (a decoded MTP band): K +15, W -V(byte 2), L +V(byte 4)
     vsn1: override the Mode-1 W rail in volts."""
+    if model not in ("A", "B"):
+        raise ValueError("expected model A or B")
     t = decode(e)
     h = t.header
     m5 = t.per_frame(5)
@@ -282,7 +305,7 @@ def dc(e: bytes, model: str = "B", vsn1: float | None = None) -> list:
             else:
                 v = {"K": rail_v(h[2]), "W": -(vsn1 or rail_v(h[3])), "L": rail_v(h[4])}[lv]
             net += v
-        out.append(round(net, 1))
+        out.append(round(net, 1) if rounded else net)
     return out
 
 

@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Jonas Niesner
 # SPDX-License-Identifier: MIT
+# Based on E-paper LUT research by Jonas Niesner (https://github.com/jonasniesner/epaper-lut-research), MIT code.
 """Charge (DC balance) calculator and gate for S6-class tables.
 
 Level -> rail map (scope measurements on the 7.3in and 7.09in):
@@ -8,7 +9,9 @@ Level -> rail map (scope measurements on the 7.3in and 7.09in):
 Weak rails in custom mode come from PWR (0x01) data bytes 2..5 = VSH_LV, VSL_LV, VSH_LV2, VSL_LV2 (plain binary),
 |V| = 3.0 + 0.1 x code (VSL_LV2: 3.04 + 0.0992 x code). In stock mode the same four codes sit in header bytes 1..4.
 q_sf = sum(V x frames) / V(S): net charge in "S-frames" (one frame at the strong rail). S = +1, K = -1.
-Lab gate: |q_sf| <= 1 for every used slot and the border slot, at nominal rails AND (if given) measured rails.
+Use --panel and --pll together to add signed source voltage integrals (diagnostic only).
+Lab gate: |q_sf| <= 1 for every used slot and the border slot at nominal +-15 V. At measured rails the limit is 1 or the
+worst slot of the stock set the table was built from (--stock): stock sets pass 1 there themselves (docs/safety.md 3).
 
     python -m epdlut.charge TABLE.bin --pwr "3F 00 1E 18 23 3E" [--codes 0,1,2,3,5,6] [--vsh 14.82 --vsl -14.69]
 """
@@ -16,8 +19,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+from pathlib import Path
 
-from . import s6
+from . import s6, timing
 
 WEAK_ORDER = ("VSH_LV", "VSL_LV", "VSH_LV2", "VSL_LV2")
 RAIL_OF = {"S": "VSL", "W": "VSL_LV", "SW": "VSL_LV2", "K": "VSH", "SK": "VSH_LV", "WK": "VSH_LV2",
@@ -65,24 +70,67 @@ def charge(table: bytes, pwr=None, mode: str = "custom", codes=None, cdi: int = 
     if codes is None:
         codes = [k for k in range(8) if k not in hold_codes]
     T = t.refresh_frames()
+    if not 1 <= T <= 20000:
+        raise ValueError("S6 frame count outside 1..20000")
     out = {}
     for k in range(8):
         segs = s6.segments(t, k)
         n = sum(x for _, x in segs)
         last = segs[-1][0] if segs else ""
         out[k] = {"used": k in codes, "border": k == border, "frames": n,
-                  "q_sf": round(slot_q(segs, V), 3) if segs else 0.0,
+                  "q_sf": slot_q(segs, V) if segs else 0.0,
                   "ends_driven": bool(segs) and n == T and last not in ("",),
                   "swk_frames": sum(x for lv, x in segs if lv == "SWK")}
     return {"refresh_frames": T, "border_slot": border, "level_V": {(k or "0"): round(v, 3) for k, v in V.items()},
             "slots": out}
 
 
+def voltage_seconds(table: bytes, panel: str, pll: int, volts: dict, codes) -> dict:
+    """Signed source voltage integral over active frames. Excludes VCOM and any hold until POF.
+    Floating levels and unmeasured rates have unknown integrals. This is not a current measurement.
+    """
+    frames = timing.s6_frame_list(table, pll, timing.PROFILES[panel])
+    result = {}
+    t = s6.decode_table(table)
+    for k in codes:
+        offset = 0
+        total = 0.0
+        for lv, n in s6.segments(t, k):
+            times = frames[offset:offset+n]
+            if lv == "SWK" or None in times:
+                result[k] = None
+                break
+            total += volts[lv] * sum(times)
+            offset += n
+        else:
+            result[k] = round(total / 1000, 6)
+    return result
+
+
+def stock_worst(stock: bytes, measured) -> float:
+    """Largest |q_sf| of the six colour slots of a stock set (weak rails from its header) at measured strong rails."""
+    if len(stock) != 800:
+        raise ValueError("expected an 800-byte stock set")
+    slots = charge(stock, mode="stock", vsh=measured[0], vsl=measured[1])["slots"]
+    return max(abs(slots[k]["q_sf"]) for k in (0, 1, 2, 3, 5, 6))
+
+
 def gate(table: bytes, pwr=None, mode: str = "custom", codes=None, cdi: int = 0x3F, hold_codes=(), tol: float = 1.0,
-         measured: tuple | None = None, allow_end_driven: bool = True, allow_vcom_swing: bool = False) -> dict:
-    """FAIL if a used or border slot has |q_sf| > tol (nominal rails, and measured rails if given), the LUTC swings
-    VCOM (unless allowed), or a used slot ends on a drive level at the refresh end (unless allowed: our current
+         measured: tuple | None = None, allow_end_driven: bool = True, allow_vcom_swing: bool = False,
+         *, panel=None, pll=None, stock: bytes | None = None) -> dict:
+    """FAIL if a used or border slot has |q_sf| > tol at nominal rails, or at measured rails (if given) more than tol and
+    more than the worst slot of the stock set (`stock`, the set the table was built from), the LUTC swings VCOM (unless allowed), or a used slot ends on a drive level at the refresh end (unless allowed: our current
     practice when POF follows immediately; see docs/format-s6.md 'End hold')."""
+    if (panel is None) != (pll is None):
+        raise ValueError("supply panel and PLL together")
+    if measured is not None and (len(measured) != 2 or not all(map(math.isfinite, measured))
+                                 or not measured[0] > 0 > measured[1]):
+        raise ValueError("expected finite positive VSH and negative VSL")
+    if not math.isfinite(tol) or not 0 <= tol <= 1:
+        raise ValueError("tolerance must be within 0..1 S-frames")
+    if stock is not None and measured is None:
+        raise ValueError("the stock set is compared at measured rails, supply them")
+    limit = dict(nominal=tol, measured=max(tol, stock_worst(stock, measured)) if stock is not None else tol)
     fail, warn = [], []
     reps = [("nominal", charge(table, pwr, mode, codes, cdi, hold_codes))]
     if measured:
@@ -91,8 +139,9 @@ def gate(table: bytes, pwr=None, mode: str = "custom", codes=None, cdi: int = 0x
         for k, s in r["slots"].items():
             if not (s["used"] or s["border"]) or not s["frames"]:
                 continue
-            if abs(s["q_sf"]) > tol + 1e-9:
-                fail.append(f"slot {k}{' (border)' if s['border'] else ''}: |q| {abs(s['q_sf']):.2f} > {tol} S-frames ({tag} rails)")
+            if abs(s["q_sf"]) > limit[tag] + 1e-9:
+                fail.append(f"slot {k}{' (border)' if s['border'] else ''}: |q| {abs(s['q_sf']):.6f} > {round(limit[tag], 2)} "
+                            f"S-frames ({tag} rails)")
             if tag == "nominal" and s["ends_driven"]:
                 (warn if allow_end_driven else fail).append(f"slot {k}: ends on a drive level at the refresh end (end hold until POF)")
             if tag == "nominal" and s["swk_frames"]:
@@ -103,8 +152,22 @@ def gate(table: bytes, pwr=None, mode: str = "custom", codes=None, cdi: int = 0x
     sw = s6.lutc_swing_bits(table)
     if sw and not allow_vcom_swing:
         fail.append(f"LUTC VCOM swing bits set in {len(sw)} row byte(s)")
-    return {"pass": not fail, "fail": fail, "warn": warn,
-            "q_sf": {k: s["q_sf"] for k, s in r0["slots"].items() if s["used"] or s["border"]}}
+    q = {k: round(s["q_sf"], 6) for k, s in r0["slots"].items() if s["used"] or s["border"]}
+    result = {"pass": not fail, "fail": fail, "warn": warn, "q_sf": q}
+    if measured:
+        result["q_sf_measured"] = {k: round(reps[1][1]["slots"][k]["q_sf"], 2) for k in q}
+        result["limit_measured"] = round(limit["measured"], 2)
+        if stock is None and any("measured rails" in x for x in fail):
+            warn.append("no stock set to compare with at measured rails. Stock sets can pass 1 S-frame there themselves (--stock)")
+    if panel is not None:
+        weak = weak_codes_from(table, pwr, mode)
+        integrals = {"nominal": voltage_seconds(table, panel, pll, level_volts(weak), q)}
+        if measured:
+            integrals["measured"] = voltage_seconds(table, panel, pll, level_volts(weak, *measured), q)
+        result["voltage_seconds"] = integrals
+        result["diagnostic"] = ("Signed source V·s only. Excludes VCOM and end hold. "
+                                "Null indicates unknown timing or floating level. Gate remains in S-frames.")
+    return result
 
 
 def main(argv=None):
@@ -114,16 +177,35 @@ def main(argv=None):
     ap.add_argument("--mode", default="custom", choices=("custom", "stock"))
     ap.add_argument("--codes")
     ap.add_argument("--cdi", default="3F")
-    ap.add_argument("--hold", default="", help="hardwired hold codes, e.g. 4,7 on the 7.09in")
+    ap.add_argument("--hold", help="hardwired hold codes, defaults to panel profile")
+    ap.add_argument("--panel", choices=("7.3", "7.09"), help="with --pll, show source voltage integrals")
+    ap.add_argument("--pll", help="hex PLL for --panel")
     ap.add_argument("--vsh", type=float)
     ap.add_argument("--vsl", type=float)
+    ap.add_argument("--stock", help="stock set the table was built from, the limit at measured rails")
     ap.add_argument("--tol", type=float, default=1.0)
     a = ap.parse_args(argv)
-    e = open(a.table, "rb").read()
-    codes = [int(x) for x in a.codes.split(",")] if a.codes else None
-    hold = tuple(int(x) for x in a.hold.split(",") if x)
-    meas = (a.vsh, a.vsl) if a.vsh is not None and a.vsl is not None else None
-    g = gate(e, a.pwr, a.mode, codes, int(a.cdi, 16), hold, a.tol, meas)
+    if (a.vsh is None) != (a.vsl is None):
+        ap.error("supply both --vsh and --vsl")
+    if a.stock and a.vsh is None:
+        ap.error("--stock needs --vsh and --vsl")
+    if a.mode == "custom" and not a.pwr:
+        ap.error("custom mode requires --pwr")
+    try:
+        with open(a.table, "rb") as f:
+            e = f.read()
+        codes = [int(x) for x in a.codes.split(",")] if a.codes is not None else None
+        hold = timing.PROFILES[a.panel].hold_codes if a.panel else ()
+        if a.hold is not None:
+            hold = tuple(int(x) for x in a.hold.split(",") if x)
+        if any(not 0 <= x <= 7 for x in [*(codes or []), *hold]) or not 0 <= int(a.cdi, 16) <= 255:
+            ap.error("expected codes 0..7 and a one-byte CDI")
+        meas = (a.vsh, a.vsl) if a.vsh is not None else None
+        pll = int(a.pll, 16) if a.pll is not None else None
+        stock = Path(a.stock).read_bytes() if a.stock else None
+        g = gate(e, a.pwr, a.mode, codes, int(a.cdi, 16), hold, a.tol, meas, panel=a.panel, pll=pll, stock=stock)
+    except (OSError, ValueError) as err:
+        ap.error(str(err))
     print(json.dumps(g, indent=1))
     return 0 if g["pass"] else 1
 

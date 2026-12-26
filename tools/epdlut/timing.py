@@ -1,10 +1,12 @@
 # SPDX-FileCopyrightText: 2026 Jonas Niesner
 # SPDX-License-Identifier: MIT
+# Based on E-paper LUT research by Jonas Niesner (https://github.com/jonasniesner/epaper-lut-research), MIT code.
 """Frame-time model: refresh length from table bytes and the PLL (0x30) value.
 
-PLL bit 3 clear: fixed rate code = PLL & 7. Bit 3 set ("dynamic", stock value 08): the rate code of each frame
+S6 PLL bit 3 clear: fixed rate code = PLL & 7. Bit 3 set ("dynamic", stock value 08): the rate code of each frame
 comes from the LUTC row that covers it (3 rate bits); frames past the LUTC end run at code 0.
-All numbers are our measurements (BUSY timing and scope), ms per frame. See docs/format-s6.md section 6.
+For dynamic BWRY supply per-row LUTC rates or opt into the provisional S6 rate-bit mapping.
+Frame durations are our measurements (BUSY timing and scope), ms per frame. See docs/format-s6.md section 6.
 
     python -m epdlut.timing TABLE.bin --panel 7.3 --pll 02
 """
@@ -50,6 +52,10 @@ def s6_frame_list(e: bytes, pll: int, prof: Profile) -> list:
     """ms of each frame up to the refresh end."""
     t = s6.decode_table(e)
     n = t.refresh_frames()
+    if prof.family != "s6" or not 0 <= pll <= 15:
+        raise ValueError("expected an S6 profile and PLL 00..0F")
+    if n > 20000:
+        raise ValueError("S6 frame limit exceeded")
     if not pll & 0x08:
         ms = prof.fixed_ms.get(pll & 7)
         return [ms] * n
@@ -60,18 +66,54 @@ def s6_frame_list(e: bytes, pll: int, prof: Profile) -> list:
     return [prof.dyn_ms.get(r) for r in rates[:n]]
 
 
-def refresh_s(e: bytes, panel: str, pll: int) -> float | None:
-    prof = PROFILES[panel]
-    if prof.family == "s6":
-        fl = s6_frame_list(e, pll, prof)
-    else:
-        t = bwry.decode(e)
-        n = t.duration_frames()
-        ms = prof.fixed_ms.get(pll & 7) if not pll & 0x08 else 20.0   # dynamic: stock-like LUTC assumed
-        fl = [ms] * n
-    if any(x is None for x in fl):
+def _bwry_ms(e, prof, pll, window, rates, assume_s6_rates):
+    t = bwry.decode(e)
+    n = t.duration_frames()
+    if not 0 < n <= bwry.MAX_FRAMES or len(set(t.frames())) != 1:
+        raise ValueError("expected equal positive BWRY block lengths within frame bounds")
+    if any(not block.terminated() for block in t.blocks):
+        raise ValueError("invalid BWRY block termination")
+    if window and prof is not PROFILES["2.9bwry"]:
         return None
-    return round((sum(fl) + prof.overhead_ms) / 1000.0, 3)
+    extra = int(window and n < 50)
+    if not pll & 8:
+        ms = prof.fixed_ms.get(pll)
+        return None if ms is None else (n + extra) * ms
+
+    # BWRY uses an M=0 terminator. Do not count later bytes in the schedule.
+    counts = []
+    for row in t.blocks[0].rows:
+        if not row.M:
+            break
+        counts.append(row.frames())
+    if assume_s6_rates:
+        rates = [row["rate"] for row in s6.lutc_rows_raw(e)[:len(counts)]]
+    if rates is None:
+        return None
+    if len(rates) != len(counts) or any(type(r) is not int or not 0 <= r <= 7 for r in rates):
+        raise ValueError(f"expected {len(counts)} LUTC rate codes, each 0..7")
+    if not prof.dyn_ms or (extra and len(set(rates)) > 1):
+        return None  # duration of a short window's extra frame is ambiguous
+    return sum(count * prof.dyn_ms[r] for count, r in zip(counts, rates)) + extra * prof.dyn_ms[rates[-1]]
+
+
+def refresh_s(e: bytes, panel: str, pll: int, *, window=False, rates=None, assume_s6_rates=False) -> float | None:
+    """Estimated seconds or None if the panel, clock or extra window frame is uncharacterized."""
+    prof = PROFILES[panel]
+    if not 0 <= pll <= 15:
+        raise ValueError("expected PLL 00..0F")
+    if rates is not None and assume_s6_rates:
+        raise ValueError("select only one dynamic rate source")
+    if (rates is not None or assume_s6_rates) and (prof.family != "bwry" or not pll & 8):
+        raise ValueError("row rates apply only to dynamic BWRY timing")
+    if prof.family == "s6":
+        if window:
+            raise ValueError("window correction applies only to BWRY")
+        fl = s6_frame_list(e, pll, prof)
+        ms = None if not fl or None in fl else sum(fl)
+    else:
+        ms = _bwry_ms(e, prof, pll, window, rates, assume_s6_rates)
+    return None if ms is None else round((ms + prof.overhead_ms) / 1000.0, 3)
 
 
 def main(argv=None):
@@ -79,13 +121,28 @@ def main(argv=None):
     ap.add_argument("table")
     ap.add_argument("--panel", default="7.3", choices=sorted(PROFILES))
     ap.add_argument("--pll", default="02")
+    ap.add_argument("--window", action="store_true", help="2.9in window under 50 frames adds one frame")
+    group = ap.add_mutually_exclusive_group()
+    group.add_argument("--rates", help="dynamic BWRY rate codes in LUTC row order, e.g. 2,3")
+    group.add_argument("--assume-s6-rates", action="store_true", help="use provisional S6 rate bits for BWRY")
     a = ap.parse_args(argv)
-    e = open(a.table, "rb").read()
-    pll = int(a.pll, 16)
-    s = refresh_s(e, a.panel, pll)
-    print(f"{a.table}: {s} s at PLL {pll:02X} ({PROFILES[a.panel].name})" if s is not None else
-          f"{a.table}: frame time for PLL {pll:02X} not measured on {a.panel}")
+    try:
+        with open(a.table, "rb") as f:
+            e = f.read()
+        pll = int(a.pll, 16)
+        rates = None if a.rates is None else [int(x) for x in a.rates.split(",")]
+        s = refresh_s(e, a.panel, pll, window=a.window, rates=rates, assume_s6_rates=a.assume_s6_rates)
+    except (OSError, ValueError) as err:
+        ap.error(str(err))
+    if s is None:
+        print(f"{a.table}: timing unknown for {a.panel} PLL {pll:02X} and selected window/rate settings")
+        if PROFILES[a.panel].family == "bwry" and pll & 8 and rates is None and not a.assume_s6_rates:
+            print("Supply --rates or --assume-s6-rates for dynamic BWRY")
+        return 1
+    note = " [prov] assumed S6 rate bits" if a.assume_s6_rates else ""
+    print(f"{a.table}: {s} s at PLL {pll:02X} ({PROFILES[a.panel].name}){note}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
