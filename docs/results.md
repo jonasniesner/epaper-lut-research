@@ -36,7 +36,7 @@ log (not repeated, or a known confound). No flag on a measurement means BUSY tim
 
 | R-id | Result | Flags |
 |---|---|---|
-| R-0046 | Faster PLL on stock: 2.9in floor 9.2 s, about -8 % chroma | [cam] |
+| R-0046 | Faster PLL on stock: 2.9in floor 9.2 s; about -8 % chroma as a mean over 16 mixed colours, much worse on solid ones ([all-modes.md](all-modes.md), note 2) | [cam] |
 | R-0194 | 2.9in stock refresh bimodal 19.7 s / 34.2 s by band | [prov] |
 | R-0222 | 7.3in: cutting the supply after each refresh holds ink within +-0.5 L* over 20 cycles | [1 ex] [cam] [prov] |
 
